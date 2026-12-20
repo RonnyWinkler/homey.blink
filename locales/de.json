@@ -29,7 +29,9 @@
         },
         "camera": {
             "snapshot": "Foto",
-            "snapshot_error": "Kamera belegt oder offline."
+            "snapshot_error": "Kamera belegt oder offline.",
+            "liveview": "Live-Ansicht",
+            "liveview_error": "Live-Ansicht konnte nicht gestartet werden. Kamera belegt oder offline."
         }
     },
     "settings": {

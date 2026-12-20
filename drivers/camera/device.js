@@ -3,12 +3,18 @@
 const Homey = require('homey');
 const Duplex = require('stream').Duplex;
 
+const LIVEVIEW_SNAPSHOT_COOLDOWN_MS = 2500;
+const SNAPSHOT_CACHE_MS = 3000;
+const BUSY_RETRY_DELAY_MS = 1500;
+const BUSY_MAX_RETRIES = 2;
+
 class cameraDevice extends Homey.Device {
 
     async onInit() {
         this.log('Blink camera init: '+this.getName()+' ID: '+this.getData().id);
         this.parent = this.getParent();
         this.snapshotImage = null;
+        this.liveVideo = null;
 
         await this.updateCapabilities();
 
@@ -35,8 +41,10 @@ class cameraDevice extends Homey.Device {
         // });
         
         // Register images
-        setTimeout( async () => 
-            this.registerImage().catch(error => this.error(error)),
+        setTimeout( async () => {
+            this.registerImage().catch(error => this.error(error));
+            this.registerVideo().catch(error => this.error(error));
+        },
             2 * 1000 // Wait 2 sec to device update until all child devices are initialized
         );
 
@@ -108,6 +116,229 @@ class cameraDevice extends Homey.Device {
                 throw new Error(this.homey.__('devices.camera.snapshot_error'));
             }
         });
+    }
+
+    /**
+     * Registers a Live View RTSP video stream on the device using Homey ManagerVideos.
+     *
+     * Uses runtime feature detection to keep compatibility with older Homey firmware (`>=8.1.0`)
+     * that does not expose `homey.videos`. Uses a dedicated `'liveview'` ID separate from
+     * `'snapshot'` so snapshot capture and live streaming never collide with Blink HTTP 409 errors.
+     *
+     * @public
+     * @returns {Promise<void>}
+     * @example
+     * await this.registerVideo();
+     */
+    async registerVideo() {
+        if (!this.homey.videos || typeof this.homey.videos.createVideoRTSP !== 'function' || typeof this.setCameraVideo !== 'function') {
+            this.log('Homey Videos API not available on this firmware version');
+            return;
+        }
+
+        this.log('registerVideo() ' + this.getName() + ' ID: ' + this.getData().id);
+        const video = await this.homey.videos.createVideoRTSP();
+
+        video.registerVideoUrlListener(async () => {
+            try {
+                if (!this.getParent()) {
+                    throw new Error(this.homey.__('devices.camera.liveview_error'));
+                }
+                const cameraId = this.getData().id;
+                if (this._snapshotInFlight) {
+                    await this._snapshotInFlight.catch(() => {});
+                }
+
+                const bridge = (this.homey.app && typeof this.homey.app.getRtspBridge === 'function')
+                    ? this.homey.app.getRtspBridge()
+                    : null;
+                await this._stopLiveViewAndCooldown(cameraId, bridge, 'live view restart');
+
+                let liveview = null;
+                for (let attempt = 0; attempt <= BUSY_MAX_RETRIES; attempt += 1) {
+                    try {
+                        liveview = await this.parent.startCameraLiveView(cameraId);
+                        break;
+                    } catch (err) {
+                        if (this._isConflictError(err) && attempt < BUSY_MAX_RETRIES) {
+                            this.log(`registerVideo() Camera ${cameraId} busy (409), retry ${attempt + 1}/${BUSY_MAX_RETRIES}`);
+                            await this._sleep(BUSY_RETRY_DELAY_MS);
+                            continue;
+                        }
+                        throw err;
+                    }
+                }
+
+                if (!liveview || !liveview.server) {
+                    throw new Error(this.homey.__('devices.camera.liveview_error'));
+                }
+
+                // Legacy Gen 1 Blink cameras may return standard RTSP/RTSPS URLs directly.
+                if (liveview.server.startsWith('rtsps://') || liveview.server.startsWith('rtsp://')) {
+                    return { url: liveview.server };
+                }
+
+                if (liveview.server.startsWith('immis://')) {
+                    const activeBridge = bridge || this.homey.app.getRtspBridge();
+                    const rtspUrl = await activeBridge.createSession(cameraId, liveview, async () => {
+                        if (this.getParent()) {
+                            await this.parent.stopCameraLiveView(liveview.networkId, liveview.commandId);
+                        }
+                    });
+                    return { url: rtspUrl };
+                }
+
+                throw new Error('Unsupported Blink liveview protocol');
+            } catch (error) {
+                this.error('registerVideo() Error starting live view:', error.message);
+                throw new Error(this.homey.__('devices.camera.liveview_error'));
+            }
+        });
+
+        await this.setCameraVideo('liveview', this.homey.__('devices.camera.liveview'), video);
+        this.liveVideo = video;
+    }
+
+    /**
+     * Stops any active live stream session and unregisters image/video resources safely.
+     *
+     * @private
+     * @returns {Promise<void>}
+     * @example
+     * await this._cleanupMedia();
+     */
+    async _cleanupMedia() {
+        if (this.homey.app && typeof this.homey.app.getRtspBridge === 'function') {
+            const bridge = this.homey.app.getRtspBridge();
+            if (bridge) {
+                bridge.stopCameraSessions(this.getData().id);
+            }
+        }
+        if (this.liveVideo) {
+            const video = this.liveVideo;
+            this.liveVideo = null;
+            await video.unregister().catch(error => this.error('Error unregistering liveVideo:', error));
+        }
+        if (this.snapshotImage) {
+            const image = this.snapshotImage;
+            this.snapshotImage = null;
+            await image.unregister().catch(error => this.error('Error unregistering snapshotImage:', error));
+        }
+        this._lastSnapshotBuffer = null;
+        this._lastSnapshotAt = 0;
+    }
+
+    /**
+     * Waits for the given duration in milliseconds.
+     *
+     * @private
+     * @param {number} ms - Mandatory sleep duration in milliseconds.
+     * @returns {Promise<void>}
+     * @example
+     * await this._sleep(1500);
+     */
+    _sleep(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    /**
+     * Determines whether an error represents a Blink HTTP 409 Conflict (camera busy).
+     *
+     * @private
+     * @param {Error|string} error - Mandatory error object or message to inspect.
+     * @returns {boolean} True if the error indicates HTTP 409 Conflict.
+     * @example
+     * if (this._isConflictError(err)) { ... }
+     */
+    _isConflictError(error) {
+        if (!error) {
+            return false;
+        }
+        if (error.code === 409) {
+            return true;
+        }
+        return String(error.message || error).includes('status code: 409');
+    }
+
+    /**
+     * Stops any active Live View session for a camera and waits for the remaining release cooldown.
+     *
+     * Calling this before starting a new snapshot or live view prevents Blink's relay from
+     * aborting the new session with `0x08` or returning HTTP `409 Conflict`.
+     *
+     * @private
+     * @param {string|number} cameraId - Mandatory Blink camera identifier.
+     * @param {object|null} bridge - Optional RTSP bridge server instance.
+     * @param {string} reason - Mandatory context label used in diagnostic logs.
+     * @returns {Promise<void>}
+     * @example
+     * await this._stopLiveViewAndCooldown(cameraId, bridge, 'snapshot');
+     */
+    async _stopLiveViewAndCooldown(cameraId, bridge, reason) {
+        if (!bridge) {
+            return;
+        }
+        if (bridge.isCameraStreaming(cameraId)) {
+            this.log(`Stopping active Live View before ${reason} for camera ${cameraId}`);
+            bridge.stopCameraSessions(cameraId);
+        }
+        const elapsed = bridge.getTimeSinceLastStop(cameraId);
+        if (elapsed < LIVEVIEW_SNAPSHOT_COOLDOWN_MS) {
+            const waitMs = LIVEVIEW_SNAPSHOT_COOLDOWN_MS - elapsed;
+            this.log(`Waiting ${waitMs}ms after Live View stop before ${reason} for camera ${cameraId}`);
+            await this._sleep(waitMs);
+        }
+    }
+
+    /**
+     * Fetches a snapshot JPEG buffer while coordinating with active Live View sessions,
+     * coalescing concurrent requests, caching briefly, and retrying on HTTP 409.
+     *
+     * @private
+     * @returns {Promise<Buffer>} Raw JPEG snapshot buffer.
+     * @example
+     * const jpegBuffer = await this._fetchSnapshotBuffer();
+     */
+    async _fetchSnapshotBuffer() {
+        if (this._lastSnapshotBuffer && this._lastSnapshotAt && (Date.now() - this._lastSnapshotAt) < SNAPSHOT_CACHE_MS) {
+            this.log('Returning cached snapshot buffer for camera ' + this.getData().id);
+            return this._lastSnapshotBuffer;
+        }
+
+        if (this._snapshotInFlight) {
+            this.log('Coalescing concurrent snapshot request for camera ' + this.getData().id);
+            return await this._snapshotInFlight;
+        }
+
+        this._snapshotInFlight = (async () => {
+            const cameraId = this.getData().id;
+            const bridge = (this.homey.app && typeof this.homey.app.getRtspBridge === 'function')
+                ? this.homey.app.getRtspBridge()
+                : null;
+
+            await this._stopLiveViewAndCooldown(cameraId, bridge, 'snapshot');
+
+            for (let attempt = 0; attempt <= BUSY_MAX_RETRIES; attempt += 1) {
+                try {
+                    const stream = await this.parent.getNewCameraSnapshot(cameraId);
+                    const buffer = await this.stream2buffer(stream);
+                    this._lastSnapshotBuffer = buffer;
+                    this._lastSnapshotAt = Date.now();
+                    return buffer;
+                } catch (error) {
+                    if (this._isConflictError(error) && attempt < BUSY_MAX_RETRIES) {
+                        this.log(`Snapshot camera ${cameraId} busy (409), retry ${attempt + 1}/${BUSY_MAX_RETRIES}`);
+                        await this._sleep(BUSY_RETRY_DELAY_MS);
+                        continue;
+                    }
+                    throw error;
+                }
+            }
+        })().finally(() => {
+            this._snapshotInFlight = null;
+        });
+
+        return await this._snapshotInFlight;
     }
 
     
@@ -294,7 +525,8 @@ class cameraDevice extends Homey.Device {
     async getNewCameraSnapshot(){
         if(this.getParent()){
             try{
-                return await this.parent.getNewCameraSnapshot(this.getData().id);
+                const buffer = await this._fetchSnapshotBuffer();
+                return this.buffer2stream(buffer);
             }
             catch(error){
                 throw error;
@@ -358,12 +590,15 @@ class cameraDevice extends Homey.Device {
 
     } // end onAdded
 
-    onDeleted() {
+    async onUninit() {
+        this.log('device uninit:', this.getData().id);
+        await this._cleanupMedia();
+    } // end onUninit
+
+    async onDeleted() {
         let id = this.getData().id;
         this.log('device deleted:', id);
-        if (this.snapshotImage){
-            this.snapshotImage.unregister();
-        }
+        await this._cleanupMedia();
     } // end onDeleted
 
     /**

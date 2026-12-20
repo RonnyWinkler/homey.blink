@@ -6,6 +6,7 @@ if (process.env.DEBUG === '1')
 'use strict';
 
 const Homey = require('homey');
+const RtspBridgeServer = require('./lib/rtspBridgeServer');
 
 class blinkApp extends Homey.App {
   /**
@@ -13,6 +14,7 @@ class blinkApp extends Homey.App {
    */
   async onInit() {
     this.log('Blink app has been initialized');
+    this.rtspBridge = new RtspBridgeServer(this.homey);
 
     // Register Flow-Action-Listener
     this._flowActionCreateSnapshot = this.homey.flow.getActionCard('create_snapshot');
@@ -117,6 +119,32 @@ class blinkApp extends Homey.App {
       return (args.device.getCapabilityValue('alarm_camera_offline'));
     })
 
+  }
+
+  /**
+   * Cleans up active RTSP/IMMIS bridge sessions when the app shuts down or restarts.
+   *
+   * @public
+   * @returns {Promise<void>}
+   * @example
+   * await app.onUninit();
+   */
+  async onUninit() {
+    if (this.rtspBridge) {
+      await this.rtspBridge.destroy();
+    }
+  }
+
+  /**
+   * Returns the singleton local RTSP bridge server used for Blink IMMIS Live View streams.
+   *
+   * @public
+   * @returns {RtspBridgeServer} Bridge server instance.
+   * @example
+   * const bridge = this.homey.app.getRtspBridge();
+   */
+  getRtspBridge() {
+    return this.rtspBridge;
   }
 
 

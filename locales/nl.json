@@ -29,7 +29,9 @@
         },
         "camera": {
             "snapshot": "Momentopname",
-            "snapshot_error": "Camera bezet of offline."
+            "snapshot_error": "Camera bezet of offline.",
+            "liveview": "Liveweergave",
+            "liveview_error": "Liveweergave kon niet worden gestart. Camera bezet of offline."
         }
     },
     "settings": {
