@@ -822,6 +822,33 @@ class accountDevice extends Homey.Device {
         }
     }
 
+    /**
+     * Proxies a Live View start request for a child camera device.
+     *
+     * @public
+     * @param {number|string} id - Mandatory Blink camera identifier.
+     * @returns {Promise<object>} Live View session details from the Blink API.
+     * @example
+     * const liveview = await this.parent.startCameraLiveView(this.getData().id);
+     */
+    async startCameraLiveView(id) {
+        return this.blinkApi.startCameraLiveView(id);
+    }
+
+    /**
+     * Proxies a best-effort Live View stop notification for a child camera device.
+     *
+     * @public
+     * @param {number|string} networkId - Mandatory Blink network identifier.
+     * @param {number|string} commandId - Mandatory Blink Live View command identifier.
+     * @returns {Promise<void>}
+     * @example
+     * await this.parent.stopCameraLiveView(liveview.networkId, liveview.commandId);
+     */
+    async stopCameraLiveView(networkId, commandId) {
+        return this.blinkApi.stopCameraLiveView(networkId, commandId);
+    }
+
     async getNewCameraSnapshot(id){
         try{
             this.log("getNewCameraSnapshot()");

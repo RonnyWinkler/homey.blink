@@ -1,0 +1,41 @@
+{
+    "pair": {
+        "account": {
+            "title": "Collega account Blink",
+            "account_settings": "Credenziali Blink",
+            "email": "Indirizzo e-mail",
+            "pw": "Password",
+            "error": "I dati di accesso non sono validi!"
+        },
+        "pin": {
+            "title": "Verifica 2FA",
+            "pin_settings": "Codice PIN Blink",
+            "pin": "Codice PIN",
+            "error": "Il PIN non è valido!"
+        },
+        "device": {
+            "title": "Collega dispositivo Blink",
+            "account": "Account",
+            "account_missing": "Aggiungi prima un account Blink come dispositivo."
+        }
+    },
+    "devices": {
+        "account": {
+            "login_error": "Errore di accesso",
+            "api_error_device": "Lettura dati account/dispositivi",
+            "api_error_motion_cloud": "Lettura dati movimento/video (cloud)",
+            "api_error_motion_local": "Lettura dati movimento/video (SyncModule)",
+            "update_info": "L'app Blink è stata aggiornata e utilizza la nuova autorizzazione OAuth2 di Blink. Ripara il dispositivo 'Homey Blink Account' per ri-autorizzare in caso di errore di accesso."
+        },
+        "camera": {
+            "snapshot": "Istantanea",
+            "snapshot_error": "Videocamera occupata o offline.",
+            "liveview": "Live View",
+            "liveview_error": "Impossibile avviare il Live View. Videocamera occupata o offline."
+        }
+    },
+    "settings": {
+        "cloud": "Cloud",
+        "local": "Locale"
+    }
+}
