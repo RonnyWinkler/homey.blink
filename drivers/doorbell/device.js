@@ -9,6 +9,7 @@ class doorbellDevice extends cameraDevice {
         this.log('Doorbell camera init: '+this.getName()+' ID: '+this.getData().id);
         this.parent = this.getParent();
         this.snapshotImage = null;
+        this.liveVideo = null;
 
         await this.updateCapabilities();
 
@@ -29,8 +30,10 @@ class doorbellDevice extends cameraDevice {
         // });
         
         // Register images
-        setTimeout( async () => 
-            this.registerImage().catch(error => this.error(error)),
+        setTimeout( async () => {
+            this.registerImage().catch(error => this.error(error));
+            this.registerVideo().catch(error => this.error(error));
+        },
             2 * 1000 // Wait 2 sec to device update until all child devices are initialized
         );
 

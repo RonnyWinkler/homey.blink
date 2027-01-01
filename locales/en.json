@@ -29,7 +29,9 @@
         },
         "camera": {
             "snapshot": "Snapshot",
-            "snapshot_error": "Camera busy or offline."
+            "snapshot_error": "Camera busy or offline.",
+            "liveview": "Live View",
+            "liveview_error": "Live View could not be started. Camera busy or offline."
         }
     },
     "settings": {
