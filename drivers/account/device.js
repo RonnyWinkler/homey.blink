@@ -568,7 +568,11 @@ class accountDevice extends Homey.Device {
         } 
         try{
             console.log("checkMotionLocal()");
-            let media = await this.getNewVideosLocal()
+            let media = await this.getNewVideosLocal();
+            if (media == undefined){
+                console.log("No new local videos found.");
+                return;
+            }
             console.log(media);
             let newestTimestamp = 0;
             if (media && media.length > 0) {
@@ -638,12 +642,12 @@ class accountDevice extends Homey.Device {
         }
         catch(error){
             this.error("checkMotionLocal(): " + error.message);
-            let code = /code: \d*/.exec(error.message);
-            let codeStr = '';
-            if (code && code[0]){
-                codeStr = code[0];
-            }
-            this.apiStateError(this.homey.__('devices.account.api_error_motion_local') +": "+codeStr);
+            // let code = /code: \d*/.exec(error.message);
+            // let codeStr = '';
+            // if (code && code[0]){
+            //     codeStr = code[0];
+            // }
+            this.apiStateError(this.homey.__('devices.account.api_error_motion_local') +": "+error.code);
             return;
         }
     }

@@ -226,5 +226,9 @@
   "2.1.10": {
     "en": "Skip SyncModules without active storage on video check.",
     "de": "Überspringe SyncModule ohne aktiven Speicher bei der Video-Prüfung."
+  },
+  "2.1.11": {
+    "en": "Fixed API issues (2FA check).",
+    "de": "API-Probleme behoben (2FA-Prüfung)."
   }
 }
